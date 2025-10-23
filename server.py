@@ -37,7 +37,12 @@ class JobInfo:
 app = FastAPI(title="Bi-channel Transcriber Service")
 JOBS: Dict[str, JobInfo] = {}
 UPLOAD_DIR = Path("uploads")
-UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
+TRANSCRIPTION_DIR = Path("transcriptions")
+LEGACY_TRANSCRIPTION_DIR = Path("transcripts")
+
+for directory in (UPLOAD_DIR, TRANSCRIPTION_DIR, LEGACY_TRANSCRIPTION_DIR):
+	directory.mkdir(parents=True, exist_ok=True)
+
 ALLOWED_EXTENSIONS = {".wav", ".mp3", ".m4a"}
 
 
@@ -50,7 +55,7 @@ async def _run_transcription(job: JobInfo, lang: str, model: str):
 			None,
 			process_stereo,
 			str(job.input_path),
-			"transcripts",
+			str(TRANSCRIPTION_DIR),
 			lang,
 			model,
 		)
@@ -141,6 +146,40 @@ async def create_transcription(
 		return JSONResponse(job.to_dict())
 
 	return JSONResponse({"job_id": job.job_id, "status": job.status})
+
+
+def _find_transcription_file(filename: str) -> Optional[Path]:
+	if not filename:
+		return None
+	safe_name = Path(filename).name
+	if safe_name != filename:
+		return None
+	for base_dir in (TRANSCRIPTION_DIR, LEGACY_TRANSCRIPTION_DIR):
+		candidate = base_dir / safe_name
+		if candidate.exists() and candidate.is_file():
+			return candidate
+	return None
+
+
+@app.delete("/transcriptions/{filename}")
+async def delete_transcription(filename: str):
+	target = _find_transcription_file(filename)
+	if not target:
+		raise HTTPException(status_code=404, detail="Transcription introuvable")
+	try:
+		target.unlink()
+	except OSError as exc:
+		raise HTTPException(
+			status_code=500,
+			detail=f"Impossible de supprimer la transcription : {exc}",
+		) from exc
+	return JSONResponse(
+		{
+			"status": "deleted",
+			"filename": filename,
+			"path": str(target.resolve()),
+		}
+	)
 
 
 @app.get("/transcriptions/{job_id}")
